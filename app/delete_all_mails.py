@@ -34,40 +34,49 @@ def delete_all_emails(access_token, email, client_id, tenant_id, client_secret):
     headers = {'Authorization': f'Bearer {access_token}'}
 
     response = make_request(url, headers)
-    folders = response.json()['value']
+    folders = response.json().get('value', [])
 
     for folder in folders:
         folder_id = folder['id']
         logging.info(f"{datetime.now()} - Processing folder: {folder['displayName']} for {email}")
         
         while True:
-            messages_url = f"https://graph.microsoft.com/v1.0/users/{email}/mailFolders/{folder_id}/messages"
+            # OPTIMIZATION 1: Fetch 200 items at a time, and ONLY fetch the ID to reduce payload size
+            messages_url = f"https://graph.microsoft.com/v1.0/users/{email}/mailFolders/{folder_id}/messages?$top=200&$select=id"
             messages_response = make_request(messages_url, headers)
-            messages = messages_response.json()['value']
+            messages = messages_response.json().get('value', [])
 
             if not messages:
                 break  # Exit loop if no more messages
 
-            for message in messages:
-                message_id = message['id']
+            # OPTIMIZATION 2: Group into batches of 20 (Microsoft Graph $batch limit)
+            batch_size = 20
+            for i in range(0, len(messages), batch_size):
+                batch = messages[i:i + batch_size]
                 
-                # UPDATED: Appended /permanentDelete to the endpoint
-                delete_url = f"https://graph.microsoft.com/v1.0/users/{email}/messages/{message_id}/permanentDelete"
+                batch_payload = {"requests": []}
+                for idx, message in enumerate(batch):
+                    # Batch endpoints require relative URLs
+                    relative_url = f"/users/{email}/messages/{message['id']}/permanentDelete"
+                    batch_payload["requests"].append({
+                        "id": str(idx + 1),
+                        "method": "POST",
+                        "url": relative_url
+                    })
                 
-                # UPDATED: Changed from requests.delete() to requests.post()
-                delete_response = requests.post(delete_url, headers=headers)
+                batch_url = "https://graph.microsoft.com/v1.0/$batch"
+                batch_response = requests.post(batch_url, headers=headers, json=batch_payload)
                 
-                if delete_response.status_code == 401:
-                    logging.info(f"{datetime.now()} - Token expired. Refreshing token.")
-                    access_token, token_expiry = get_access_token(client_id, tenant_id, client_secret)
+                if batch_response.status_code == 401:
+                    logging.info(f"{datetime.now()} - Token expired during batch. Refreshing.")
+                    access_token, _ = get_access_token(client_id, tenant_id, client_secret)
                     headers['Authorization'] = f'Bearer {access_token}'
+                    batch_response = requests.post(batch_url, headers=headers, json=batch_payload)
                     
-                    # UPDATED: Changed from requests.delete() to requests.post()
-                    delete_response = requests.post(delete_url, headers=headers)
-                    
-                delete_response.raise_for_status()
-            
-            time.sleep(1)  # Adding a delay between batches
+                batch_response.raise_for_status()
+                
+                # Delay 1 second between batches of 20 to prevent 429 Too Many Requests throttling
+                time.sleep(1)  
 
         logging.info(f"{datetime.now()} - Permanently deleted all messages in folder {folder['displayName']} for {email}")
 

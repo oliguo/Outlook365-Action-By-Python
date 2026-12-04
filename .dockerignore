@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!app/
+!app/requirements.txt
+!app/check_outlook_storage.py
+!app/delete_all_mails.py
+!docker/
+!docker/outlook.cron

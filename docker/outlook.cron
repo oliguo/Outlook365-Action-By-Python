@@ -1,0 +1,2 @@
+0 23 * * * root cd /app && /usr/local/bin/python check_outlook_storage.py >> /app/logs/check_outlook_storage.log 2>&1
+0 23 * * 5 root cd /app && /usr/local/bin/python delete_all_mails.py >> /app/logs/delete_all_mails.log 2>&1
